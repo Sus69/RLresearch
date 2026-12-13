@@ -29,3 +29,4 @@ Thumbs.db
 dual-head-mtl/data/raw/
 dual-head-mtl/data/processed/*.jsonl
 dual-head-mtl/results/
+dual-head-mtl/results/snapshots/
