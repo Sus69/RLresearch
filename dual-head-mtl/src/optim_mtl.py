@@ -47,16 +47,17 @@ def _cosine_and_ratio(g_dec, g_exp):
             "grad_norm_dec": n_dec.item(), "grad_norm_exp": n_exp.item()}
 
 
-def joint_sum_step(l_dec, l_exp, params, accumulate=False):
-    """E2: standard joint loss l_dec + l_exp."""
-    loss = l_dec + l_exp
-    if accumulate:
-        loss.backward()
-        return {"joint_loss": loss.item()}
+def joint_sum_step(l_dec, l_exp, params, accumulate=False, w_dec=1.0):
+    """E2: standard joint loss w_dec * l_dec + l_exp (lambda sweep over w_dec).
+
+    Metrics are computed on the UNWEIGHTED per-task grads so the logged
+    cosine/norm-ratio stays comparable across lambda values.
+    """
     g_dec, g_exp = _per_task_grads(l_dec, l_exp, params)
     metrics = _cosine_and_ratio(g_dec, g_exp)
-    _write_grads(params, [g_dec, g_exp], accumulate=accumulate)
-    return {"joint_loss": loss.item()} | metrics
+    g_dec_w = [w_dec * g for g in g_dec]
+    _write_grads(params, [g_dec_w, g_exp], accumulate=accumulate)
+    return {"joint_loss": (w_dec * l_dec + l_exp).item()} | metrics
 
 
 def pcgrad_step(l_dec, l_exp, params, accumulate=False):
@@ -81,11 +82,17 @@ def pcgrad_step(l_dec, l_exp, params, accumulate=False):
     return metrics
 
 
-def nash_mtl_step(l_dec, l_exp, params, accumulate=False):
+def nash_mtl_step(l_dec, l_exp, params, accumulate=False, rescale=True):
     """E4: exact two-task Nash-MTL, closed form.
 
     Normalize each task gradient to unit norm over the shared params, then sum
     with equal weights (see module docstring for the paper citation).
+
+    rescale=True restores the joint vector's magnitude to the mean per-task
+    norm, joint = ((n1 + n2) / 2) * (g1_hat + g2_hat) / 2. Without this the
+    step norm stays pinned near sqrt(2(1+cos)) ~ 1.41 even as true gradients
+    decay, which makes grad clipping and AdamW behave differently on E4 than
+    on E2/E3. Direction (the Nash solution) is unchanged.
     """
     g_dec, g_exp = _per_task_grads(l_dec, l_exp, params)
     metrics = _cosine_and_ratio(g_dec, g_exp)
@@ -94,6 +101,11 @@ def nash_mtl_step(l_dec, l_exp, params, accumulate=False):
     n_exp = torch.sqrt(sum((a * a).sum() for a in g_exp))
     g_dec_n = [a / (n_dec + EPS) for a in g_dec]
     g_exp_n = [b / (n_exp + EPS) for b in g_exp]
+
+    if rescale:
+        scale = ((n_dec + n_exp) / 2).item()
+        g_dec_n = [scale * g for g in g_dec_n]
+        g_exp_n = [scale * g for g in g_exp_n]
 
     _write_grads(params, [g_dec_n, g_exp_n], accumulate=accumulate)
     return metrics

@@ -101,12 +101,12 @@ def build_comve():
     )
     dev = parse_split(
         os.path.join(RAW, "comve", "subtaskA_dev_data.csv"),
-        os.path.join(RAW, "comve", "subtaskA_gold_answers.csv"),
-        os.path.join(RAW, "comve", "subtaskC_gold_answers.csv"),
+        os.path.join(RAW, "comve", "subtaskA_gold_answers_dev.csv"),
+        os.path.join(RAW, "comve", "subtaskC_gold_answers_dev.csv"),
     )
     test = parse_split(
         os.path.join(RAW, "comve", "subtaskA_test_data.csv"),
-        os.path.join(RAW, "comve", "subtaskA_gold_answers.csv"),
+        os.path.join(RAW, "comve", "subtaskA_gold_answers_test.csv"),
         os.path.join(RAW, "comve", "subtaskC_gold_answers.csv"),
     )
     return train, dev, test
@@ -146,6 +146,9 @@ def main():
     print(f"  locked 25k subset: {counts}")
 
     print("ComVE:")
+    # NOTE: zip() pairing drops any row lacking a released gold label, so the
+    # processed counts are train 9,999 (of 10,000), dev 996 (of 997), test 999
+    # (of 1,000). See data/MANIFEST.md.
     ctrain, cdev, ctest = build_comve()
     dump(ctrain, "comve_train.jsonl")
     dump(cdev, "comve_dev.jsonl")

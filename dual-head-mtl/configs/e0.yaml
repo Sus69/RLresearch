@@ -1,4 +1,4 @@
-# E0: untuned zero-shot / few-shot decision accuracy (no training)
+# E0: untuned zero-shot decision accuracy (frozen lm_head readout at h_n)
 experiment: e0
 train: false
-k_shot: 3
+k_shot: 0

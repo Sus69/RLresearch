@@ -1,0 +1,4 @@
+# E0 few-shot variant
+experiment: e0
+train: false
+k_shot: 3

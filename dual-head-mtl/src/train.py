@@ -20,13 +20,13 @@ from transformers import AutoTokenizer
 try:
     from .dataset import (DualHeadDataset, LABEL_NAMES, collate_dual_head,
                           load_jsonl)
-    from .eval import evaluate_decision, perplexity
+    from .eval import accuracy, evaluate_decision, macro_f1, perplexity
     from .model import build_dual_head
     from .optim_mtl import METHODS
 except ImportError:  # run as a flat script (tests/smoke_test.py path setup)
     from dataset import (DualHeadDataset, LABEL_NAMES, collate_dual_head,
                          load_jsonl)
-    from eval import evaluate_decision, perplexity
+    from eval import accuracy, evaluate_decision, macro_f1, perplexity
     from model import build_dual_head
     from optim_mtl import METHODS
 
@@ -121,22 +121,42 @@ def main():
 
     # ---------------- E0: eval only ----------------
     if not cfg.get("train", True):
-        metrics, ys, ps, probs = evaluate_decision(model, val_loader, device,
-                                                   n_classes)
-        log({"mode": "e0_eval", **metrics})
+        # E0 = UNTUNED zero-shot / k-shot. The MLP decision head is randomly
+        # initialized, so E0 reads the decision off the FROZEN lm_head logits
+        # at the prefix boundary over the label-word tokens instead.
+        label_ids = label_token_ids(tokenizer, dataset_name)
+        ys, ps = [], []
+        model.eval()
+        with torch.no_grad():
+            for batch in val_loader:
+                out = model(batch["input_ids"].to(device),
+                            batch["attention_mask"].to(device),
+                            batch["boundary_idx"].to(device))
+                dec = model.decision_from_token_logits(
+                    out["lm_logits"].float(),
+                    batch["boundary_idx"].to(device), label_ids)
+                ps.extend(dec.argmax(-1).cpu().tolist())
+                ys.extend(batch["dec_label"].tolist())
+        metrics = {"mode": "e0_eval", "k_shot": cfg.get("k_shot", 0),
+                   "readout": "token_logits",
+                   "accuracy": accuracy(ys, ps), "macro_f1": macro_f1(ys, ps),
+                   "n": len(ys)}
+        log(metrics)
         print(f"[{exp}] {metrics}")
         return
 
     optimizer = torch.optim.AdamW(params, lr=cfg["lr"],
                                   weight_decay=cfg["weight_decay"])
     method = METHODS[cfg.get("method", "joint_sum")] if "method" in cfg else None
+    w_dec = cfg.get("lambda_dec", 1.0)
+    nash_rescale = cfg.get("nash_rescale", True)
     tasks = cfg.get("loss_tasks", ["decision", "explanation"])
 
     model.train()
     step = 0
     micro = 0
     running = {"dec": 0.0, "exp": 0.0}
-    opt = torch.optim.AdamW  # noqa: F841 (kept for clarity)
+    neg_window = []  # trailing window of conflict flags for pct_negative_steps
 
     while step < cfg["max_steps"]:
         for batch in train_loader:
@@ -177,9 +197,14 @@ def main():
                 running["dec"] += l_dec.item()
             micro += 1
 
-            if method is not None:
-                metrics = method(l_dec, l_exp, params,
-                                 accumulate=False)  # two-pass, no side effects
+            if exp == "e2" and method is not None:
+                metrics = method(l_dec, l_exp, params, w_dec=w_dec,
+                                 accumulate=False)
+            elif method is not None and exp == "e4":
+                metrics = method(l_dec, l_exp, params, rescale=nash_rescale,
+                                 accumulate=False)
+            elif method is not None:
+                metrics = method(l_dec, l_exp, params, accumulate=False)
             elif exp == "e1":
                 (l_dec / cfg["grad_accum"]).backward()
                 metrics = {}
@@ -198,17 +223,32 @@ def main():
                 optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
                 step += 1
+                # per-step conflict telemetry (the E2/E3/E4 diagnostic series)
+                if metrics:
+                    conflict = metrics.get("grad_cosine", 1.0) < 0
+                    neg_window.append(conflict)
+                    if len(neg_window) > 100:
+                        neg_window.pop(0)
+                    log({"mode": "train_step", "step": step,
+                         "grad_cosine": metrics.get("grad_cosine"),
+                         "grad_norm_dec": metrics.get("grad_norm_dec"),
+                         "grad_norm_exp": metrics.get("grad_norm_exp"),
+                         "grad_norm_ratio": metrics.get("grad_norm_ratio"),
+                         "conflict": conflict,
+                         "pct_neg_100": (sum(neg_window) / len(neg_window))
+                         if neg_window else None})
+
                 if step % 20 == 0:
                     vram = torch.cuda.max_memory_allocated() / 2**20
                     rec = {"mode": "train", "step": step,
                            "dec_loss": running["dec"] / (20 * cfg["grad_accum"]),
                            "exp_loss": running["exp"] / (20 * cfg["grad_accum"]),
-                           "peak_mib": round(vram, 1), **metrics}
+                           "peak_mib": round(vram, 1),
+                           "pct_neg_100": (sum(neg_window) / len(neg_window))
+                           if neg_window else None, **metrics}
                     log(rec)
                     print(f"[{exp}] step {step}: {rec}", flush=True)
                     running = {"dec": 0.0, "exp": 0.0}
-                    if step == 1:  # reset watermark after warmup step
-                        torch.cuda.reset_peak_memory_stats()
 
                 if step % cfg["eval_steps"] == 0:
                     m, _, _, _ = evaluate_decision(model, val_loader, device,

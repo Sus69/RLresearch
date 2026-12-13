@@ -1,7 +1,8 @@
 # Shared configuration for all experiments (E0..E5).
 # Experiment files override only what differs.
 
-model_name: HuggingFaceTB/SmolLM2-135M   # debug backbone; primary: HuggingFaceTB/SmolLM2-360M
+model_name: HuggingFaceTB/SmolLM2-360M   # PRIMARY backbone (1088.5 MiB peak at b=4; headroom for b=8)
+# debug backbone: HuggingFaceTB/SmolLM2-135M (579.2 MiB); 0.6B alternative: Qwen/Qwen3-0.6B-Base (2007.0 MiB)
 dtype: bfloat16
 avoid_torch_compile: true                # torch.compile is not used on Windows
 

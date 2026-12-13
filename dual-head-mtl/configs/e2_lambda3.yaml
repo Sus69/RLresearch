@@ -1,0 +1,5 @@
+# E2 joint loss, lambda_dec = 3.0
+experiment: e2
+loss_tasks: [decision, explanation]
+method: joint_sum
+lambda_dec: 3.0
