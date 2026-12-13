@@ -156,6 +156,7 @@ def main():
     step = 0
     micro = 0
     running = {"dec": 0.0, "exp": 0.0}
+    preclip_norm = None
     neg_window = []  # trailing window of conflict flags for pct_negative_steps
 
     while step < cfg["max_steps"]:
@@ -219,7 +220,7 @@ def main():
 
             if (micro % cfg["grad_accum"] == 0) and (
                     method is not None or exp in ("e1", "e1b", "e5")):
-                torch.nn.utils.clip_grad_norm_(params, 1.0)
+                preclip_norm = torch.nn.utils.clip_grad_norm_(params, 1.0)
                 optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
                 step += 1
@@ -244,6 +245,7 @@ def main():
                            "dec_loss": running["dec"] / (20 * cfg["grad_accum"]),
                            "exp_loss": running["exp"] / (20 * cfg["grad_accum"]),
                            "peak_mib": round(vram, 1),
+                           "preclip_norm": preclip_norm,
                            "pct_neg_100": (sum(neg_window) / len(neg_window))
                            if neg_window else None, **metrics}
                     log(rec)

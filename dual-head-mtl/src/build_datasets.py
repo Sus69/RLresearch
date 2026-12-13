@@ -79,19 +79,37 @@ def build_comve():
         with open(path, encoding="utf-8") as f:
             return list(csv.reader(f))
 
-    def parse_split(data_csv, answers_csv, refs_csv=None, refs_is_headerless=False):
-        data = read_csv(data_csv)[1:]          # id, sent0, sent1
-        answers = read_csv(answers_csv)[1:]    # id, label
-        refs = read_csv(refs_csv)[1:] if refs_csv else None
+    def parse_split(data_csv, answers_csv, refs_csv=None):
+        """Joins on ID, never by row position.
+
+        File formats (verified against the raw files):
+          * data CSVs HAVE a header line (id,sent0,sent1) -> skip it
+          * answers/reference CSVs are HEADERLESS (first line is 'id,...',
+            e.g. '0,0') -> do NOT skip; treating them as headered eats row 0
+            and shifts every label by one position (the classic bug).
+        """
+        data = read_csv(data_csv)[1:]
+        answers = read_csv(answers_csv)
+        refs = read_csv(refs_csv) if refs_csv else None
+        ans_by_id = {row[0]: row for row in answers}
+        refs_by_id = ({row[0]: row for row in refs} if refs else {})
         rows = []
-        for i, (d, a) in enumerate(zip(data, answers)):
-            refs_i = [c.strip() for c in refs[i][1:] if c.strip()] if refs else []
+        for d in data:
+            key = d[0]
+            a = ans_by_id.get(key)
+            if a is None:
+                raise ValueError(f"no gold label for data id {key}")
+            refs_row = refs_by_id.get(key)
+            refs_i = [c.strip() for c in refs_row[1:] if c.strip()] if refs_row else []
             rows.append({
-                "id": d[0], "sent0": d[1], "sent1": d[2],
+                "id": key, "sent0": d[1], "sent1": d[2],
                 "label": int(a[1]),
                 "explanation": refs_i[0] if refs_i else "",
                 "explanations": refs_i,
             })
+        # strict-id join leaves nothing behind
+        assert len(rows) == len(data) == len(answers), \
+            (len(rows), len(data), len(answers))
         return rows
 
     train = parse_split(
@@ -146,9 +164,6 @@ def main():
     print(f"  locked 25k subset: {counts}")
 
     print("ComVE:")
-    # NOTE: zip() pairing drops any row lacking a released gold label, so the
-    # processed counts are train 9,999 (of 10,000), dev 996 (of 997), test 999
-    # (of 1,000). See data/MANIFEST.md.
     ctrain, cdev, ctest = build_comve()
     dump(ctrain, "comve_train.jsonl")
     dump(cdev, "comve_dev.jsonl")
