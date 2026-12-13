@@ -111,11 +111,16 @@ def main():
                              k_shot=cfg.get("k_shot", 0), shot_rows=shot_rows)
 
     os.makedirs(os.path.join(ROOT, "results"), exist_ok=True)
-    log_path = os.path.join(ROOT, "results", f"{exp}.jsonl")
+    run_name = os.path.splitext(os.path.basename(args.config))[0]
+    log_path = os.path.join(ROOT, "results", f"{run_name}.jsonl")
     log_file = open(log_path, "a", encoding="utf-8")
 
+    run_meta = {"exp": exp, "run": run_name, "model": cfg["model_name"],
+                "lambda_dec": cfg.get("lambda_dec"),
+                "method": cfg.get("method")}
+
     def log(rec):
-        rec = {"exp": exp, "step": rec.pop("step", None), **rec}
+        rec = run_meta | {"step": rec.pop("step", None), **rec}
         log_file.write(json.dumps(rec) + "\n")
         log_file.flush()
 
@@ -220,7 +225,7 @@ def main():
 
             if (micro % cfg["grad_accum"] == 0) and (
                     method is not None or exp in ("e1", "e1b", "e5")):
-                preclip_norm = torch.nn.utils.clip_grad_norm_(params, 1.0)
+                preclip_norm = float(torch.nn.utils.clip_grad_norm_(params, 1.0))
                 optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
                 step += 1

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hybrid Transformer — Live Training Monitor</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0f1117; color: #dde1ea; margin: 0; padding: 24px; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  .sub { color: #8a92a6; font-size: 12.5px; margin-bottom: 18px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .card { background: #171a23; border: 1px solid #262b38; border-radius: 10px; padding: 14px 16px; }
+  .card h2 { font-size: 13px; margin: 0 0 8px; color: #aeb6c8; font-weight: 600; letter-spacing: .3px; text-transform: uppercase; }
+  canvas { max-height: 300px; }
+  .statusbar { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  .chip { background: #1d2230; border: 1px solid #2c3345; border-radius: 20px; padding: 6px 14px; font-size: 12.5px; }
+  .chip b { color: #7ee2a8; }
+  .chip.warn b { color: #f2c66d; }
+  #runner { white-space: pre-wrap; font-family: Consolas, monospace; font-size: 11.5px; color: #9aa3b8; max-height: 130px; overflow-y: auto; }
+  .full { grid-column: 1 / -1; }
+</style>
+</head>
+<body>
+<h1>Hybrid Transformer — Live Training Monitor</h1>
+<div class="sub">dual-head-mtl · SmolLM2-360M · locked 25k e-SNLI · auto-refresh 5s</div>
+
+<div class="statusbar" id="chips"></div>
+
+<div class="grid">
+  <div class="card"><h2>Decision loss (E1 + E2 λ-sweep)</h2><canvas id="c_dec"></canvas></div>
+  <div class="card"><h2>Explanation loss (E1b + E2 λ-sweep)</h2><canvas id="c_exp"></canvas></div>
+  <div class="card"><h2>Dev accuracy at eval steps</h2><canvas id="c_acc"></canvas></div>
+  <div class="card"><h2>Grad cosine — decision vs explanation (E2 sweep, per step)</h2><canvas id="c_cos"></canvas></div>
+  <div class="card"><h2>Grad norm ratio (decision / explanation)</h2><canvas id="c_ratio"></canvas></div>
+  <div class="card"><h2>Conflict rate — % negative-cosine steps (trailing 100)</h2><canvas id="c_neg"></canvas></div>
+  <div class="card"><h2>Pre-clip grad norm</h2><canvas id="c_clip"></canvas></div>
+  <div class="card"><h2>Peak VRAM (MiB, ceiling 3200)</h2><canvas id="c_vram"></canvas></div>
+  <div class="card full"><h2>Runner log</h2><div id="runner">…</div></div>
+</div>
+
+<script>
+const RUNS = ["e0","e0_3shot","e1","e1b","e2_lambda01","e2_lambda03","e2_lambda1","e2_lambda3","e2_lambda10"];
+const COLORS = ["#4f8ef7","#f76e8e","#59c98d","#e3b34f","#b07ef7","#4fd0e2","#f78e4f","#8ba3c9","#d05567"];
+const charts = {};
+
+function mk(id, yLabel, xLabel="optimizer step") {
+  const ctx = document.getElementById(id);
+  charts[id] = new Chart(ctx, {
+    type: "line",
+    data: { datasets: [] },
+    options: {
+      animation: false, parsing: {xKey: "x", yKey: "y"},
+      scales: {
+        x: {type: "linear", title: {display: true, text: xLabel}, ticks: {color:"#7d86a0"}, grid:{color:"#20242f"}},
+        y: {title: {display: true, text: yLabel}, ticks: {color:"#7d86a0"}, grid:{color:"#20242f"}}
+      },
+      plugins: {legend: {labels: {color: "#aeb6c8", boxWidth: 12, font:{size:11}}},
+                tooltip: {intersect:false, mode:"index"}},
+      elements: {point: {radius: 0}, line: {borderWidth: 1.6, tension: 0.2}}
+    }
+  });
+  return charts[id];
+}
+
+async function fetchText(url) {
+  const r = await fetch(url + "?t=" + Date.now());
+  if (!r.ok) throw 0;
+  return await r.text();
+}
+
+async function refresh() {
+  const data = {};
+  for (const run of RUNS) {
+    try {
+      const txt = await fetchText(`results/${run}.jsonl`);
+      data[run] = txt.trim().split("\n").filter(Boolean).map(JSON.parse);
+    } catch { data[run] = []; }
+  }
+
+  // status chips
+  const chips = [];
+  for (const run of RUNS) {
+    const recs = data[run];
+    if (!recs.length) { chips.push(`<div class="chip warn">${run}: pending</div>`); continue; }
+    const withStep = recs.filter(r => r.step != null);
+    const last = withStep[withStep.length - 1];
+    const fin = recs.find(r => r.mode === "final_eval");
+    const evals = recs.filter(r => r.mode === "eval");
+    const acc = evals.length ? ` · acc ${evals[evals.length-1].accuracy.toFixed(3)}` : "";
+    chips.push(`<div class="chip"><b>${run}</b> ${fin ? "DONE" : "running"} · step ${last ? last.step : "–"}${acc} · peak ${Math.max(...recs.map(r=>r.peak_mib||0)).toFixed(0)} MiB</div>`);
+  }
+  document.getElementById("chips").innerHTML = chips.join("");
+
+  // runner log tail
+  try {
+    const t = (await fetchText("results/runner.log")).trim().split("\n").slice(-6).join("\n");
+    document.getElementById("runner").textContent = t + (t.includes("ALL STEP5 RUNS COMPLETE") ? "" : "\n…");
+  } catch { document.getElementById("runner").textContent = "runner.log not found"; }
+
+  const series = (run, mode, xk, yk) =>
+    (data[run] || []).filter(r => r.mode === mode && r[yk] != null)
+      .map(r => ({x: r[xk] ?? r.step, y: r[yk]}));
+
+  const set = (id, ds) => {
+    const c = charts[id];
+    c.data.datasets = ds.filter(d => d.data.length)
+      .map((d, i) => ({label: d.label, data: d.data, borderColor: COLORS[i % COLORS.length],
+                       backgroundColor: COLORS[i % COLORS.length]}));
+    c.update("none");
+  };
+
+  // losses (train records, every 20 steps)
+  const dec = [], exp = [], acc = [], clip = [], vram = [];
+  const e2runs = ["e2_lambda01","e2_lambda03","e2_lambda1","e2_lambda3","e2_lambda10"];
+  for (const run of ["e1", ...e2runs])
+    dec.push({label: run, data: series(run, "train", "step", "dec_loss")});
+  for (const run of ["e1b", ...e2runs])
+    exp.push({label: run, data: series(run, "train", "step", "exp_loss")});
+  for (const run of RUNS)
+    acc.push({label: run, data: series(run, "eval", "step", "accuracy")});
+  for (const run of [...e2runs, "e1b"])
+    clip.push({label: run, data: series(run, "train", "step", "preclip_norm")});
+  for (const run of RUNS)
+    vram.push({label: run, data: series(run, "train", "step", "peak_mib")});
+  set("c_dec", dec); set("c_exp", exp); set("c_acc", acc);
+  set("c_clip", clip); set("c_vram", vram);
+
+  // per-step conflict telemetry (e2 sweep)
+  const cos = [], ratio = [], neg = [];
+  for (const run of e2runs) {
+    cos.push({label: run, data: series(run, "train_step", "step", "grad_cosine")});
+    ratio.push({label: run, data: series(run, "train_step", "step", "grad_norm_ratio")});
+    neg.push({label: run, data: series(run, "train_step", "step", "pct_neg_100")});
+  }
+  set("c_cos", cos); set("c_ratio", ratio); set("c_neg", neg);
+}
+
+mk("c_dec","loss"); mk("c_exp","loss"); mk("c_acc","dev accuracy");
+mk("c_cos","cos(grad_dec, grad_exp)"); mk("c_ratio","||g_dec|| / ||g_exp||");
+mk("c_neg","pct negative steps"); mk("c_clip","||g|| pre-clip"); mk("c_vram","MiB");
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
