@@ -93,3 +93,11 @@ paper/        paper sources
 
 4 GB VRAM is the practical constraint: expect quantized loading (4-bit/8-bit) plus
 LoRA for fine-tuning rather than full-parameter updates.
+
+## Live training monitor
+
+- Dashboard: http://localhost:8765/vis.html (auto-refreshes every 5 s while the queue runs)
+- PNG checkpoints: `dual-head-mtl/results/snapshots/` — `latest.png` and a
+  timestamped copy every 5 min, plus `CHECKPOINT_<run>.png` whenever a run finishes
+- After a reboot, double-click `dual-head-mtl/start_monitor.bat` to restart
+  the dashboard server and the snapshotter (both are independent of any chat session)
