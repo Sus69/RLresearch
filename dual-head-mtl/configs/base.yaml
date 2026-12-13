@@ -1,0 +1,31 @@
+# Shared configuration for all experiments (E0..E5).
+# Experiment files override only what differs.
+
+model_name: HuggingFaceTB/SmolLM2-135M   # debug backbone; primary: HuggingFaceTB/SmolLM2-360M
+dtype: bfloat16
+avoid_torch_compile: true                # torch.compile is not used on Windows
+
+dataset: esnli
+train_file: esnli_25k.jsonl              # locked 25k subset (see data/esnli_25k_idx.json)
+val_file: esnli_dev.jsonl
+test_file: esnli_test.jsonl              # frozen until Week 6
+data_dir: data/processed
+
+max_seq_len: 128
+max_expl_len: 64
+batch_size: 4
+grad_accum: 4
+num_workers: 0                           # Windows spawn: keep at 0 initially
+
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.05
+lora_dtype: float32                      # LoRA adapters stay FP32 over bf16 base
+
+lr: 1.0e-4
+weight_decay: 0.01
+seed: 42
+
+max_steps: 1000
+eval_steps: 200
+k_shot: 0                                # used by E0 only

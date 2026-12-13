@@ -1,0 +1,4 @@
+# E0: untuned zero-shot / few-shot decision accuracy (no training)
+experiment: e0
+train: false
+k_shot: 3

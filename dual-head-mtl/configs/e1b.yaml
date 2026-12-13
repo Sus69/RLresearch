@@ -1,0 +1,3 @@
+# E1b: explanation head only (single-task)
+experiment: e1b
+loss_tasks: [explanation]

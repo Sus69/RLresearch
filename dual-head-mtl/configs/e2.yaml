@@ -1,0 +1,4 @@
+# E2: standard joint loss (sum)
+experiment: e2
+loss_tasks: [decision, explanation]
+method: joint_sum

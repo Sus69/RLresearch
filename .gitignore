@@ -24,3 +24,8 @@ Thumbs.db
 
 # Local Hugging Face cache
 .hf-cache/
+
+# dual-head-mtl: large local data, run artifacts
+dual-head-mtl/data/raw/
+dual-head-mtl/data/processed/*.jsonl
+dual-head-mtl/results/

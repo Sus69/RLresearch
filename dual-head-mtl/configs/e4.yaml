@@ -1,0 +1,4 @@
+# E4: exact two-task Nash-MTL (closed form: per-gradient unit-norm, equal-weight sum)
+experiment: e4
+loss_tasks: [decision, explanation]
+method: nash_mtl

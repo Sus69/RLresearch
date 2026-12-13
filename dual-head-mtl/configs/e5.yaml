@@ -1,0 +1,4 @@
+# E5: single-head token-logit baseline (decision read from lm_head at prefix boundary)
+experiment: e5
+supervise: label_token
+loss_tasks: [label_token]
