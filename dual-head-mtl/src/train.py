@@ -8,6 +8,8 @@ import json
 import math
 import os
 
+os.environ["HF_HUB_OFFLINE"] = "1"  # never touch the network; cached assets only
+
 import torch
 import yaml
 
